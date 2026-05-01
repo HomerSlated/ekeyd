@@ -1,0 +1,101 @@
+From: Haze N Sparkle <github at hazensparkle co uk>
+Date: Fri, 1 May 2026
+Subject: [PATCH] Fix build compatibility with modern toolchains
+
+Three fixes required to build and run ekeyd on modern Linux systems:
+
+1. host/keydb.c: Fix use-after-free in write_keyring() error path.
+   free(fname2) was called before unlink(fname2) in the rename()
+   failure branch, causing undefined behaviour caught as an error
+   by -Werror=use-after-free in GCC 12+.
+
+2. host/control.lua: Fix compatibility with LuaSocket 3.x.
+   LuaSocket 3.x no longer sets the global 'socket' variable
+   implicitly on require. The return value must be captured
+   explicitly. Same applies to socket.unix.
+
+3. host/ekeydctl.in: Same LuaSocket 3.x fix as above, plus add a
+   -f <configfile> flag allowing the configuration file path to be
+   overridden at runtime. Without this, ekeydctl is hard-wired to
+   the compiled-in SYSCONFPREFIX and cannot be used outside a full
+   system install.
+
+Tested on Void Linux with lua51-luasocket 3.1.0.
+---
+ host/control.lua  |  4 ++--
+ host/ekeydctl.in  | 11 +++++++++--
+ host/keydb.c      |  2 +-
+ 3 files changed, 12 insertions(+), 5 deletions(-)
+
+diff --git a/host/control.lua b/host/control.lua
+index 7b9b1b8..51e0d65 100644
+--- a/host/control.lua
++++ b/host/control.lua
+@@ -38,11 +38,11 @@ local PROTOCOL_VERSION = "1"
+ local dos_callcount = 0
+
+ -- Libraries we need
+-require "socket"
++socket = require "socket"
+
+ local have_unix_domain_sockets = false
+ function tryload_unix()
+-   require "socket.unix"
++   socket.unix = require "socket.unix"
+    have_unix_domain_sockets = true
+ end
+
+diff --git a/host/ekeydctl.in b/host/ekeydctl.in
+index 9292ac6..f8ad20d 100755
+--- a/host/ekeydctl.in
++++ b/host/ekeydctl.in
+@@ -1,11 +1,11 @@
+ #!/usr/bin/env lua@LUA_V@
+ -- -*- Lua -*-
+
+-require "socket"
++socket = require "socket"
+
+ -- Try to load the UNIX domain sockets support
+ pcall(function()
+-	 require "socket.unix"
++	 socket.unix = require "socket.unix"
+       end)
+
+
+@@ -188,6 +188,13 @@ function command_shutdown()
+    __socket:send("Shutdown\n")
+ end
+
++local configfile = "@SYSCONFPREFIX@/ekeyd.conf"
++if arg[1] == "-f" then
++   configfile = arg[2]
++   table.remove(arg, 1)
++   table.remove(arg, 1)
++end
++
+ if #arg < 1 then
+    usage()
+    os.exit(1)
+@@ -226,7 +233,7 @@ function EGDUnixSocket() end
+ function EGDTCPSocket() end
+ function Daemonise() end
+
+-assert(loadfile"@SYSCONFPREFIX@/ekeyd.conf")()
++assert(loadfile(configfile))()
+
+ function do_it()
+    connect_to_daemon()
+diff --git a/host/keydb.c b/host/keydb.c
+index 77f3714..e30012c 100644
+--- a/host/keydb.c
++++ b/host/keydb.c
+@@ -135,8 +135,8 @@ write_keyring(const char *fname)
+
+     if (rename(fname2, fname) == -1) {
+         perror("rename");
+-        free(fname2);
+         unlink(fname2);
++        free(fname2);
+         return -1;
+     }
