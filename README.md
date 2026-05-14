@@ -75,6 +75,6 @@ install `ekeyd` on a modern Linux system:
 | `dist/etc/entropykey/` | Sample configuration file |
 | `LICENCE` | Original ekeyd licence |
 
-For build instructions, see [BUILD.md](BUILD.md).
+For build instructions see [BUILD.md](BUILD.md).
 
 For installation, key initialisation, and daemon setup, see [HOWTO.md](HOWTO.md).
